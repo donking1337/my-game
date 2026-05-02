@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>贪吃蛇</title>
+    <style>
+        /* ========== 页面样式 ========== */
+        body {
+            margin: 0;
+            height: 100vh;                      /* 占满整个浏览器高度 */
+            display: flex;
+            justify-content: center;            /* 水平居中 */
+            align-items: center;                /* 垂直居中 */
+            background: #1a1a2e;                /* 深色背景 */
+            font-family: Arial, sans-serif;
+        }
+
+        /* 游戏容器 */
+        .game-wrapper {
+            text-align: center;
+        }
+
+        /* 分数和游戏结束提示 */
+        .info {
+            color: #eee;
+            font-size: 20px;
+            margin-bottom: 10px;
+        }
+        .info span {
+            color: #e94560;                     /* 红色高亮分数 */
+            font-weight: bold;
+        }
+
+        /* 画布：蛇和食物都在这里绘制 */
+        canvas {
+            border: 2px solid #e94560;
+            background: #16213e;
+            max-width: 100%;                    /* 手机上自适应缩小 */
+            touch-action: none;                 /* 禁止浏览器默认手势（双指缩放、滑动返回等） */
+        }
+
+        /* 操作提示 */
+        .tip {
+            color: #888;
+            font-size: 14px;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="game-wrapper">
+    <!-- 分数显示区域 -->
+    <div class="info">
+        🍎 得分：<span id="score">0</span>
+    </div>
+
+    <!-- 游戏画布：400x400 像素，20x20 的格子共 400 格 -->
+    <canvas id="canvas" width="400" height="400"></canvas>
+
+    <!-- 按键提示 -->
+    <div class="tip">
+        📱 滑动屏幕控制方向 &nbsp;|&nbsp; ⌨️ 方向键/WASD &nbsp;|&nbsp; 点按暂停
+    </div>
+</div>
+
+<script>
+// ==================== 游戏核心逻辑 ====================
+
+// 获取画布和绘图上下文
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+// 获取分数显示元素
+const scoreEl = document.getElementById('score');
+
+// ---------- 游戏配置 ----------
+const GRID_SIZE = 20;           // 每个格子 20 像素
+const COLS = canvas.width / GRID_SIZE;   // 列数：400/20 = 20
+const ROWS = canvas.height / GRID_SIZE;  // 行数：400/20 = 20
+
+// ---------- 游戏状态变量 ----------
+let snake = [                   // 蛇身：数组的每一项是一个格子坐标 {x, y}
+    { x: 10, y: 10 },          // 蛇头（数组第一个元素永远是蛇头）
+    { x: 9, y: 10 },           // 身体
+    { x: 8, y: 10 }            // 蛇尾（数组最后一个元素）
+];
+let food = { x: 15, y: 10 };   // 食物的坐标
+let direction = { x: 1, y: 0 };// 蛇当前移动方向：向右（x=1, y=0）
+let nextDirection = { x: 1, y: 0 }; // 玩家按下方向键后的目标方向
+let score = 0;                 // 当前得分
+let gameOver = false;          // 是否游戏结束
+let paused = false;            // 是否暂停
+let gameLoopId = null;         // 定时器ID，用于控制游戏循环
+
+// ---------- 生成随机食物 ----------
+// 食物不能出现在蛇身上，所以要循环检查
+function generateFood() {
+    let newFood;
+    do {
+        newFood = {
+            x: Math.floor(Math.random() * COLS),  // 随机 x：0~19
+            y: Math.floor(Math.random() * ROWS)   // 随机 y：0~19
+        };
+    } while (snake.some(segment => segment.x === newFood.x && segment.y === newFood.y));
+    // 只要新食物坐标与蛇身任一格子重合，就重新随机
+    food = newFood;
+}
+
+// ---------- 游戏结束处理 ----------
+function endGame() {
+    gameOver = true;
+    clearInterval(gameLoopId);   // 停止游戏循环
+    gameLoopId = null;
+
+    // 在画布中央显示"游戏结束"文字
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';    // 半透明黑色遮罩
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#e94560';
+    ctx.font = 'bold 36px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('游戏结束', canvas.width / 2, canvas.height / 2);
+    ctx.font = '18px Arial';
+    ctx.fillStyle = '#fff';
+    ctx.fillText('点按屏幕或按空格键重新开始', canvas.width / 2, canvas.height / 2 + 40);
+}
+
+// ---------- 重新开始游戏 ----------
+function restart() {
+    // 重置所有状态
+    snake = [
+        { x: 10, y: 10 },
+        { x: 9, y: 10 },
+        { x: 8, y: 10 }
+    ];
+    direction = { x: 1, y: 0 };
+    nextDirection = { x: 1, y: 0 };
+    score = 0;
+    gameOver = false;
+    paused = false;
+    scoreEl.textContent = '0';
+    generateFood();              // 重新生成食物
+    startLoop();                 // 重新开始循环
+}
+
+// ---------- 核心：蛇移动一帧 ----------
+function move() {
+    // 将当前帧的方向更新为玩家最新按下的方向
+    direction = nextDirection;
+
+    // 计算新的蛇头位置：当前蛇头坐标 + 移动方向
+    const head = snake[0];
+    const newHead = {
+        x: head.x + direction.x,
+        y: head.y + direction.y
+    };
+
+    // 撞墙检测：蛇头超出边界则游戏结束
+    if (newHead.x < 0 || newHead.x >= COLS || newHead.y < 0 || newHead.y >= ROWS) {
+        endGame();
+        return;
+    }
+
+    // 撞自己检测：蛇头碰到身体任意部分
+    if (snake.some(segment => segment.x === newHead.x && segment.y === newHead.y)) {
+        endGame();
+        return;
+    }
+
+    // 蛇头前进：把新蛇头插入数组最前面
+    snake.unshift(newHead);
+
+    // 判断是否吃到食物
+    if (newHead.x === food.x && newHead.y === food.y) {
+        // 吃到了：不删尾巴（蛇变长），加分，生成新食物
+        score++;
+        scoreEl.textContent = score;
+        generateFood();
+    } else {
+        // 没吃到：删除尾巴，保持蛇长度不变
+        snake.pop();
+    }
+}
+
+// ---------- 绘制画面 ----------
+function draw() {
+    // 清空画布
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // 1. 画食物（红色圆点）
+    ctx.fillStyle = '#e94560';
+    ctx.beginPath();
+    // 以格子中心为圆心画圆
+    ctx.arc(
+        food.x * GRID_SIZE + GRID_SIZE / 2,
+        food.y * GRID_SIZE + GRID_SIZE / 2,
+        GRID_SIZE / 2 - 2,
+        0,
+        Math.PI * 2
+    );
+    ctx.fill();
+
+    // 2. 画蛇身
+    snake.forEach((segment, index) => {
+        // 蛇头用一个颜色，身体用另一个颜色，方便区分
+        ctx.fillStyle = index === 0 ? '#0f3460' : '#1a8fe3';
+        // 每个格子留 1px 间距，让蛇看起来是一节一节的
+        ctx.fillRect(
+            segment.x * GRID_SIZE + 1,
+            segment.y * GRID_SIZE + 1,
+            GRID_SIZE - 2,
+            GRID_SIZE - 2
+        );
+        // 蛇头画两个小眼睛
+        if (index === 0) {
+            ctx.fillStyle = '#fff';
+            const eyeSize = 3;
+            const cx = segment.x * GRID_SIZE + GRID_SIZE / 2;
+            const cy = segment.y * GRID_SIZE + GRID_SIZE / 2;
+            // 根据方向调整眼睛位置
+            let ex1, ey1, ex2, ey2;
+            if (direction.x === 1) {        // 向右
+                ex1 = cx + 4; ey1 = cy - 4;
+                ex2 = cx + 4; ey2 = cy + 4;
+            } else if (direction.x === -1) { // 向左
+                ex1 = cx - 4; ey1 = cy - 4;
+                ex2 = cx - 4; ey2 = cy + 4;
+            } else if (direction.y === -1) { // 向上
+                ex1 = cx - 4; ey1 = cy - 4;
+                ex2 = cx + 4; ey2 = cy - 4;
+            } else {                         // 向下
+                ex1 = cx - 4; ey1 = cy + 4;
+                ex2 = cx + 4; ey2 = cy + 4;
+            }
+            ctx.beginPath();
+            ctx.arc(ex1, ey1, eyeSize, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(ex2, ey2, eyeSize, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    });
+}
+
+// ---------- 游戏主循环（每一帧调用 move + draw） ----------
+function gameStep() {
+    if (gameOver || paused) return;  // 游戏结束或暂停时跳过
+    move();
+    draw();
+}
+
+// 启动循环：每 150 毫秒执行一帧（控制蛇的速度）
+function startLoop() {
+    if (gameLoopId) clearInterval(gameLoopId);
+    gameLoopId = setInterval(gameStep, 150);
+}
+
+// ---------- 键盘控制 ----------
+document.addEventListener('keydown', (e) => {
+    // 空格键：暂停/继续 或 重新开始
+    if (e.code === 'Space') {
+        e.preventDefault();           // 防止空格键滚动页面
+        if (gameOver) {
+            restart();                // 游戏结束后按空格 → 重新开始
+        } else {
+            paused = !paused;         // 切换暂停状态
+        }
+        return;
+    }
+
+    // 游戏结束或暂停时不响应方向键
+    if (gameOver || paused) return;
+
+    // 根据按下的方向键设置目标方向
+    // 额外判断：防止反向移动（比如向右走时不能立刻向左，否则会撞到自己）
+    switch (e.code) {
+        case 'ArrowUp':
+        case 'KeyW':
+            e.preventDefault();
+            // 当前不是向下走时，才允许向上
+            if (direction.y !== 1) {
+                nextDirection = { x: 0, y: -1 };
+            }
+            break;
+        case 'ArrowDown':
+        case 'KeyS':
+            e.preventDefault();
+            if (direction.y !== -1) {
+                nextDirection = { x: 0, y: 1 };
+            }
+            break;
+        case 'ArrowLeft':
+        case 'KeyA':
+            e.preventDefault();
+            if (direction.x !== 1) {
+                nextDirection = { x: -1, y: 0 };
+            }
+            break;
+        case 'ArrowRight':
+        case 'KeyD':
+            e.preventDefault();
+            if (direction.x !== -1) {
+                nextDirection = { x: 1, y: 0 };
+            }
+            break;
+    }
+});
+
+// ---------- 触屏控制（手机滑动） ----------
+let touchStartX = 0;  // 手指按下的 x 坐标
+let touchStartY = 0;  // 手指按下的 y 坐标
+
+// 手指按下时记录起始位置
+canvas.addEventListener('touchstart', (e) => {
+    e.preventDefault();  // 阻止页面滚动
+    const touch = e.touches[0];
+    touchStartX = touch.clientX;
+    touchStartY = touch.clientY;
+});
+
+// 手指抬起时计算滑动方向
+canvas.addEventListener('touchend', (e) => {
+    e.preventDefault();
+    // 游戏结束：任意点按 = 重新开始
+    if (gameOver) {
+        restart();
+        return;
+    }
+    // 正在游戏：判断是否为点按（几乎没滑动 = 暂停/继续）
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - touchStartX;  // 水平滑动距离
+    const dy = touch.clientY - touchStartY;  // 垂直滑动距离
+
+    // 滑动距离太短 → 当作点按，切换暂停
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+        paused = !paused;
+        return;
+    }
+    // 暂停中不响应方向滑动
+    if (paused) return;
+
+    // 比较水平和垂直距离的绝对值：哪个大就往哪个方向走
+    if (Math.abs(dx) > Math.abs(dy)) {
+        // 水平方向
+        if (dx > 0 && direction.x !== -1) {
+            nextDirection = { x: 1, y: 0 };   // 向右滑
+        } else if (dx < 0 && direction.x !== 1) {
+            nextDirection = { x: -1, y: 0 };  // 向左滑
+        }
+    } else {
+        // 垂直方向
+        if (dy > 0 && direction.y !== -1) {
+            nextDirection = { x: 0, y: 1 };   // 向下滑
+        } else if (dy < 0 && direction.y !== 1) {
+            nextDirection = { x: 0, y: -1 };  // 向上滑
+        }
+    }
+});
+
+// 鼠标点击画布也可以暂停/继续（电脑上用鼠标操作）
+canvas.addEventListener('click', () => {
+    if (gameOver) {
+        restart();
+    } else {
+        paused = !paused;
+    }
+});
+
+// ---------- 启动游戏 ----------
+generateFood();   // 先随机生成第一个食物
+draw();           // 画初始画面
+startLoop();      // 开始游戏循环
+</script>
+
+</body>
+</html>
